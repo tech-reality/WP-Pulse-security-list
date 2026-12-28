@@ -1,0 +1,41 @@
+name: Update the list
+
+# Every six hours, away from the busy start of the hour. GitHub emails the owner if a run fails.
+on:
+  schedule:
+    - cron: "23 1,7,13,19 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-list
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download Wordfence's feed
+        env:
+          WORDFENCE_API_KEY: ${{ secrets.WORDFENCE_API_KEY }}
+        run: python3 make_list.py download "$RUNNER_TEMP/feed.json"
+      - name: Check it and trim it
+        run: python3 make_list.py build "$RUNNER_TEMP/feed.json" "$RUNNER_TEMP/out"
+      - name: Publish the list
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view list >/dev/null 2>&1 || gh release create list --title "Current list" --notes "Replaced every six hours. The WP Pulse app downloads it by itself. See the README for its source, copyright and licence."
+          gh release upload list "$RUNNER_TEMP/out/security-list.json.deflate" --clobber
+      # The record of each run also stops GitHub switching the schedule off, which it does after 60 quiet days.
+      - name: Record the run
+        run: |
+          cp "$RUNNER_TEMP/out/status.json" status.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add status.json
+          git diff --cached --quiet || git commit -m "Update the list"
+          git push
