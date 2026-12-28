@@ -1,9 +1,9 @@
 name: Update the list
 
-# Every six hours, away from the busy start of the hour. GitHub emails the owner if a run fails.
+# Twice a day, away from the busy start of the hour. GitHub emails the owner if a run fails.
 on:
   schedule:
-    - cron: "23 1,7,13,19 * * *"
+    - cron: "41 6,18 * * *"
   workflow_dispatch:
 
 permissions:
@@ -18,24 +18,43 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: main # The newest record of requests, even if this run had to wait its turn.
+      # Wordfence limits how often it may be asked. The time is saved here first, and the run stops if that fails.
+      - name: Check that it is not too soon
+        id: claim
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python3 make_list.py claim
+          git add requests.json
+          git diff --cached --quiet || { git commit -m "Record the request" && git push; }
       - name: Download Wordfence's feed
+        id: download
+        if: steps.claim.outputs.go == 'yes'
         env:
           WORDFENCE_API_KEY: ${{ secrets.WORDFENCE_API_KEY }}
         run: python3 make_list.py download "$RUNNER_TEMP/feed.json"
+      - name: Remember if Wordfence said to slow down
+        if: failure() && steps.download.outcome == 'failure'
+        run: |
+          git add requests.json
+          git diff --cached --quiet || { git commit -m "Pause requests" && git push; }
       - name: Check it and trim it
+        if: steps.claim.outputs.go == 'yes'
         run: python3 make_list.py build "$RUNNER_TEMP/feed.json" "$RUNNER_TEMP/out"
       - name: Publish the list
+        if: steps.claim.outputs.go == 'yes'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view list >/dev/null 2>&1 || gh release create list --title "Current list" --notes "Replaced every six hours. The WP Pulse app downloads it by itself. See the README for its source, copyright and licence."
+          gh release view list >/dev/null 2>&1 || gh release create list --title "Current list" --notes "Replaced twice a day. The WP Pulse app downloads it by itself. See the README for its source, copyright and licence."
           gh release upload list "$RUNNER_TEMP/out/security-list.json.deflate" --clobber
       # The record of each run also stops GitHub switching the schedule off, which it does after 60 quiet days.
       - name: Record the run
+        if: steps.claim.outputs.go == 'yes'
         run: |
           cp "$RUNNER_TEMP/out/status.json" status.json
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add status.json
           git diff --cached --quiet || git commit -m "Update the list"
           git push

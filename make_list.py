@@ -4,6 +4,7 @@
 The data is Wordfence Intelligence's vulnerability data feed. This keeps only what the app needs to compare
 versions, together with the copyright notices and licences that have to travel with every copy.
 
+    make_list.py claim                  may Wordfence be asked now? Writes the time to requests.json if so
     make_list.py download feed.json     fetch the feed (needs the key in WORDFENCE_API_KEY)
     make_list.py build feed.json out/   make out/security-list.json.deflate and out/status.json
 """
@@ -21,6 +22,10 @@ FEED = "https://www.wordfence.com/api/intelligence/v3/vulnerabilities/scanner"
 KINDS = {"core", "plugin", "theme"}
 FEWEST = 5000          # The real feed has tens of thousands. A nearly empty list would make every site look safe.
 MOST_UNREADABLE = 0.02  # A few odd entries are normal. Many mean that the format has changed.
+# Wordfence allows one request every 30 minutes, and may suspend a key that asks more often. The job runs twice a day.
+SHORTEST_GAP = 3 * 3600
+PAUSE_WHEN_LIMITED = 12 * 3600  # After being told to slow down, leave Wordfence alone for at least this long.
+REQUESTS = "requests.json"
 BIGGEST_DROP = 0.10     # Entries are rarely withdrawn, so a list that suddenly shrinks is probably incomplete.
 
 
@@ -35,6 +40,36 @@ class NoRedirects(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def claim(now):
+    """True if Wordfence may be asked now, and the time is then on record. The job saves the record before it asks, so
+    neither a failed run, a run started by hand nor one that is run again can ask twice in quick succession."""
+    record = {}
+    if os.path.exists(REQUESTS):
+        try:
+            with open(REQUESTS, encoding="utf-8") as file:
+                record = json.load(file)
+            earliest = max(record["last"] + SHORTEST_GAP, record.get("wait_until", 0))
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise Refused(f"{REQUESTS} is damaged, so it is not known when Wordfence was last asked.") from None
+        if now < earliest:
+            print("Too soon to ask Wordfence again. Not before", time.strftime("%Y-%m-%d %H:%M UTC.", time.gmtime(earliest)))
+            return False
+    save_requests({"last": int(now)})
+    return True
+
+
+def save_requests(record):
+    with open(REQUESTS, "w", encoding="utf-8") as file:
+        json.dump(record, file)
+        file.write("\n")
+
+
+def pause(now, retry_after):
+    """Wordfence said to slow down."""
+    asked = int(retry_after) if retry_after and re.fullmatch("[0-9]{1,7}", retry_after) else 0
+    save_requests({"last": int(now), "wait_until": int(now) + max(PAUSE_WHEN_LIMITED, asked)})
+
+
 def download(path):
     key = os.environ.get("WORDFENCE_API_KEY", "").strip()
     if not key:
@@ -46,9 +81,11 @@ def download(path):
             while chunk := reply.read(1 << 20):
                 file.write(chunk)
     except urllib.error.HTTPError as error:
+        if error.code == 429:
+            pause(time.time(), error.headers.get("Retry-After"))
         reason = {401: "Wordfence did not accept the key. Make a new one and replace the secret.",
                   403: "Wordfence did not accept the key. Make a new one and replace the secret.",
-                  429: "Wordfence is limiting requests. The next run will try again."}
+                  429: "Wordfence said to slow down. It will not be asked again for at least 12 hours."}
         raise Refused(reason.get(error.code, f"Wordfence replied with error {error.code}.")) from None
 
 
@@ -136,7 +173,12 @@ def build(feed, now, before=None, fewest=FEWEST):
 
 
 def main(arguments):
-    if arguments[:1] == ["download"] and len(arguments) == 2:
+    if arguments == ["claim"]:
+        may_ask = claim(time.time())
+        if os.environ.get("GITHUB_OUTPUT"):
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as file:
+                file.write(f"go={'yes' if may_ask else 'no'}\n")
+    elif arguments[:1] == ["download"] and len(arguments) == 2:
         download(arguments[1])
     elif arguments[:1] == ["build"] and len(arguments) == 3:
         feed_path, folder = arguments[1:]

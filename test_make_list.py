@@ -1,9 +1,17 @@
 """Run: python3 -m unittest test_make_list"""
 import copy
+import email.message
+import json
+import os
+import tempfile
+import time
 import unittest
+import urllib.error
+import urllib.request
 import uuid
+from unittest import mock
 
-from make_list import Refused, build
+from make_list import Refused, build, claim, download
 
 RECORD = {
     "title": "Example <= 1.2.3 - Problem",
@@ -54,6 +62,42 @@ class ListTests(unittest.TestCase):
         with self.assertRaises(Refused):
             self.make(feed(80), before=100)
         self.make(feed(95), before=100)
+
+
+class RequestTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(folder.name)
+
+    def test_never_asks_twice_in_quick_succession(self):
+        self.assertTrue(claim(100_000))
+        for later in (1, 1800, 3 * 3600 - 1):
+            self.assertFalse(claim(100_000 + later))
+        self.assertTrue(claim(100_000 + 3 * 3600))
+
+    def test_leaves_wordfence_alone_when_told_to_slow_down(self):
+        for retry_after, wait in ((None, 12 * 3600), ("60", 12 * 3600), ("90000", 90000), ("soon", 12 * 3600)):
+            headers = email.message.Message()
+            if retry_after:
+                headers["Retry-After"] = retry_after
+            refusal = urllib.error.HTTPError("https://example.test", 429, "Slow down", headers, None)
+            with mock.patch.dict(os.environ, WORDFENCE_API_KEY="made-up"), \
+                    mock.patch.object(urllib.request.OpenerDirector, "open", side_effect=refusal) as asked:
+                with self.assertRaises(Refused):
+                    download("feed.json")
+                self.assertEqual(asked.call_count, 1)  # No retry.
+            now = time.time()
+            self.assertFalse(claim(now + wait - 60))
+            self.assertTrue(claim(now + wait + 60))
+
+    def test_does_not_ask_if_the_record_is_damaged(self):
+        for damaged in ("", "[]", "{}", json.dumps({"last": "x"})):
+            with open("requests.json", "w") as file:
+                file.write(damaged)
+            with self.assertRaises(Refused):
+                claim(100_000)
 
 
 if __name__ == "__main__":
