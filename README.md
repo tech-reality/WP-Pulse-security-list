@@ -2,7 +2,7 @@
 
 The list of published security problems in WordPress, its plugins and its themes that [WP Pulse](https://github.com/tech-reality/WP-Pulse-releases), a free Mac app, uses for its warnings. The app downloads it by itself, so there is nothing here you need to do.
 
-**Source:** [Wordfence Intelligence](https://www.wordfence.com/threat-intel/). This is a trimmed copy, refreshed about every six hours. It leaves out references, dates and entries that Wordfence marks as informational. For the full and latest information, use Wordfence's own site. Every entry's page is `https://www.wordfence.com/threat-intel/vulnerabilities/id/` followed by its ID.
+**Source:** [Wordfence Intelligence](https://www.wordfence.com/threat-intel/). This is a trimmed copy, refreshed about every six hours. It leaves out references, dates and entries that Wordfence says have little or no real effect. For the full and latest information, use Wordfence's own site. Every entry's page is `https://www.wordfence.com/threat-intel/vulnerabilities/id/` followed by the code at the start of the entry.
 
 **No list has everything,** so an item that is not listed is not proved safe.
 

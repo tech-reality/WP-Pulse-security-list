@@ -72,15 +72,24 @@ def trim(software, number, title):
               for r in several(software["affected_versions"])]
     if kind not in KINDS or not isinstance(slug, str) or not slug or not ranges:
         raise ValueError("incomplete")
-    patched = [version for version in several(software.get("patched_versions")) if isinstance(version, str)]
+    # The app only calls something fixed if a fixed version is given, so give one only where Wordfence says it is patched.
+    patched = []
+    if software.get("patched") is True:
+        patched = [version for version in several(software.get("patched_versions")) if isinstance(version, str)]
     return [number, title, kind, slug, ranges, patched]
+
+
+def subject(software):
+    """What an entry is about, even if the rest of it cannot be read. None if that is not clear either."""
+    kind, slug = (software.get("type"), software.get("slug")) if isinstance(software, dict) else (None, None)
+    return (kind, slug) if isinstance(kind, str) and kind in KINDS and isinstance(slug, str) and slug else None
 
 
 def build(feed, now, before=None, fewest=FEWEST):
     """The trimmed list. `before` is how many entries the last one had."""
     if not isinstance(feed, dict) or len(feed) < fewest:
         raise Refused("The feed is empty, too short or not in the expected form.")
-    entries, notices, unreadable = [], {}, 0
+    entries, notices, skipped = [], {}, []  # `skipped` has the subject of each unreadable entry, or None.
     for number, record in feed.items():
         try:
             number = str(uuid.UUID(number))
@@ -97,13 +106,15 @@ def build(feed, now, before=None, fewest=FEWEST):
             if not software:
                 raise ValueError("no software")
         except (KeyError, TypeError, ValueError, AttributeError):
-            unreadable += 1
+            software = several(record.get("software")) if isinstance(record, dict) else []
+            skipped += [subject(item) for item in software] or [None]
             continue
         for item in software:
             try:
                 entries.append(trim(item, number, title))
             except (KeyError, TypeError, ValueError, AttributeError):
-                unreadable += 1
+                skipped.append(subject(item))
+    unreadable = len(skipped)
     if unreadable > len(feed) * MOST_UNREADABLE:
         raise Refused(f"{unreadable} entries could not be read. The feed's format may have changed.")
     if "defiant" not in notices:
@@ -117,6 +128,8 @@ def build(feed, now, before=None, fewest=FEWEST):
         "record_page": "https://www.wordfence.com/threat-intel/vulnerabilities/id/{id}",
         "fetched": int(now),
         "unreadable": unreadable,
+        "unidentified": skipped.count(None),
+        "skipped": sorted(map(list, {about for about in skipped if about})),
         "notices": [notices[holder] for holder in sorted(notices)],
         "entries": entries,
     }
@@ -141,7 +154,7 @@ def main(arguments):
         with open(os.path.join(folder, "security-list.json.deflate"), "wb") as file:
             file.write(squeeze.compress(plain) + squeeze.flush())
         status = {"fetched": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(result["fetched"])),
-                  "entries": len(result["entries"]), "unreadable": result["unreadable"]}
+                  "entries": len(result["entries"]), "unreadable": result["unreadable"], "unidentified": result["unidentified"]}
         with open(os.path.join(folder, "status.json"), "w", encoding="utf-8") as file:
             json.dump(status, file, indent=2)
             file.write("\n")

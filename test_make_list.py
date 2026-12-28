@@ -33,7 +33,17 @@ class ListTests(unittest.TestCase):
 
     def test_counts_the_odd_unreadable_entry(self):
         result = self.make(feed(99) | {str(uuid.uuid4()): {"title": 7}})
-        self.assertEqual((len(result["entries"]), result["unreadable"]), (99, 1))
+        self.assertEqual((len(result["entries"]), result["unreadable"], result["unidentified"], result["skipped"]), (99, 1, 1, []))
+
+    def test_says_what_an_unreadable_entry_is_about(self):
+        broken = RECORD["software"][0] | {"slug": "broken", "affected_versions": []}
+        result = self.make(feed(99) | {str(uuid.uuid4()): RECORD | {"software": [broken]}, "not-an-id": RECORD})
+        self.assertEqual((result["unreadable"], result["unidentified"], result["skipped"]), (2, 0, [["plugin", "broken"], ["plugin", "example"]]))
+
+    def test_gives_no_fixed_version_unless_it_is_patched(self):
+        for patched in (False, None):
+            result = self.make(feed(20, software=[RECORD["software"][0] | {"patched": patched}]))
+            self.assertEqual(result["entries"][0][5], [])
 
     def test_refuses_what_should_not_be_published(self):
         no_ranges = [RECORD["software"][0] | {"affected_versions": []}]
