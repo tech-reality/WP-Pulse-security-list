@@ -30,16 +30,17 @@ jobs:
           git add requests.json
           git diff --cached --quiet || { git commit -m "Record the request" && git push; }
       - name: Download Wordfence's feed
-        id: download
         if: steps.claim.outputs.go == 'yes'
         env:
           WORDFENCE_API_KEY: ${{ secrets.WORDFENCE_API_KEY }}
         run: python3 make_list.py download "$RUNNER_TEMP/feed.json"
-      - name: Remember if Wordfence said to slow down
-        if: failure() && steps.download.outcome == 'failure'
+      # Until this is saved, the next run waits a whole day, because the answer may have been to slow down.
+      - name: Save how Wordfence answered
+        if: always() && steps.claim.outputs.go == 'yes'
         run: |
           git add requests.json
-          git diff --cached --quiet || { git commit -m "Pause requests" && git push; }
+          git diff --cached --quiet || git commit -m "Record the answer"
+          git push || { sleep 20; git push; }
       - name: Check it and trim it
         if: steps.claim.outputs.go == 'yes'
         run: python3 make_list.py build "$RUNNER_TEMP/feed.json" "$RUNNER_TEMP/out"

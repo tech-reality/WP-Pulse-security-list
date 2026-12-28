@@ -1,6 +1,8 @@
 """Run: python3 -m unittest test_make_list"""
 import copy
 import email.message
+import email.utils
+import io
 import json
 import os
 import tempfile
@@ -11,7 +13,7 @@ import urllib.request
 import uuid
 from unittest import mock
 
-from make_list import Refused, build, claim, download
+from make_list import Refused, build, claim, download, pause
 
 RECORD = {
     "title": "Example <= 1.2.3 - Problem",
@@ -71,26 +73,71 @@ class RequestTests(unittest.TestCase):
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(folder.name)
 
+    def ask(self, **answer):
+        """Downloads from a pretend Wordfence, and returns how often it was asked."""
+        with mock.patch.dict(os.environ, WORDFENCE_API_KEY="made-up"), \
+                mock.patch.object(urllib.request.OpenerDirector, "open", **answer) as asked:
+            try:
+                download("feed.json")
+            except (Refused, OSError):
+                pass
+        return asked.call_count
+
+    def refusal(self, code, retry_after=None):
+        headers = email.message.Message()
+        if retry_after:
+            headers["Retry-After"] = retry_after
+        return urllib.error.HTTPError("https://example.test", code, "No", headers, None)
+
     def test_never_asks_twice_in_quick_succession(self):
         self.assertTrue(claim(100_000))
+        with open("requests.json", "w") as file:
+            json.dump({"last": 100_000, "unanswered": False}, file)
         for later in (1, 1800, 3 * 3600 - 1):
             self.assertFalse(claim(100_000 + later))
         self.assertTrue(claim(100_000 + 3 * 3600))
 
     def test_leaves_wordfence_alone_when_told_to_slow_down(self):
-        for retry_after, wait in ((None, 12 * 3600), ("60", 12 * 3600), ("90000", 90000), ("soon", 12 * 3600)):
-            headers = email.message.Message()
-            if retry_after:
-                headers["Retry-After"] = retry_after
-            refusal = urllib.error.HTTPError("https://example.test", 429, "Slow down", headers, None)
-            with mock.patch.dict(os.environ, WORDFENCE_API_KEY="made-up"), \
-                    mock.patch.object(urllib.request.OpenerDirector, "open", side_effect=refusal) as asked:
-                with self.assertRaises(Refused):
-                    download("feed.json")
-                self.assertEqual(asked.call_count, 1)  # No retry.
+        now = time.time()
+        in_a_day, long_ago = (email.utils.formatdate(now + wait, usegmt=True) for wait in (86400, -86400))
+        for retry_after, wait in ((None, 12 * 3600), ("60", 12 * 3600), ("90000", 90000), ("soon", 12 * 3600),
+                                  (in_a_day, 86400), (long_ago, 12 * 3600)):
+            if os.path.exists("requests.json"):
+                os.remove("requests.json")
+            self.assertTrue(claim(time.time()))
+            self.assertEqual(self.ask(side_effect=self.refusal(429, retry_after)), 1)  # No retry.
+            self.assertFalse(claim(now + wait - 60), retry_after)
+            self.assertTrue(claim(now + wait + 60), retry_after)
+
+    def test_a_longer_wait_is_never_shortened(self):
+        claim(100_000)
+        pause(100_000, "900000")
+        pause(100_000, "60")
+        self.assertFalse(claim(100_000 + 899_000))
+
+    def test_waits_longer_if_the_answer_was_never_saved(self):
+        # Only the claim reached GitHub: the run was cancelled, or saving the answer failed.
+        self.assertTrue(claim(100_000))
+        self.assertFalse(claim(100_000 + 24 * 3600 - 1))
+        self.assertTrue(claim(100_000 + 24 * 3600))
+
+    def test_any_answer_ends_the_doubt(self):
+        for answer in ({"return_value": io.BytesIO(b"{}")}, {"side_effect": self.refusal(500)}):
+            if os.path.exists("requests.json"):
+                os.remove("requests.json")
             now = time.time()
-            self.assertFalse(claim(now + wait - 60))
-            self.assertTrue(claim(now + wait + 60))
+            self.assertTrue(claim(now))
+            self.assertEqual(self.ask(**answer), 1)
+            self.assertTrue(claim(now + 3 * 3600 + 1))
+
+    def test_only_asks_straight_after_a_claim(self):
+        self.assertEqual(self.ask(return_value=io.BytesIO(b"{}")), 0)
+        claim(time.time() - 3600)
+        self.assertEqual(self.ask(return_value=io.BytesIO(b"{}")), 0)
+        os.remove("requests.json")
+        claim(time.time())
+        self.assertEqual(self.ask(return_value=io.BytesIO(b"{}")), 1)
+        self.assertEqual(self.ask(return_value=io.BytesIO(b"{}")), 0)
 
     def test_does_not_ask_if_the_record_is_damaged(self):
         for damaged in ("", "[]", "{}", json.dumps({"last": "x"})):
