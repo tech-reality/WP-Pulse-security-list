@@ -93,9 +93,9 @@ class RequestTests(unittest.TestCase):
         self.assertTrue(claim(100_000))
         with open("requests.json", "w") as file:
             json.dump({"last": 100_000, "unanswered": False}, file)
-        for later in (1, 1800, 3 * 3600 - 1):
+        for later in (1, 1800, 10 * 3600 - 1):
             self.assertFalse(claim(100_000 + later))
-        self.assertTrue(claim(100_000 + 3 * 3600))
+        self.assertTrue(claim(100_000 + 10 * 3600))
 
     def test_leaves_wordfence_alone_when_told_to_slow_down(self):
         now = time.time()
@@ -128,7 +128,7 @@ class RequestTests(unittest.TestCase):
             now = time.time()
             self.assertTrue(claim(now))
             self.assertEqual(self.ask(**answer), 1)
-            self.assertTrue(claim(now + 3 * 3600 + 1))
+            self.assertTrue(claim(now + 10 * 3600 + 1))
 
     def test_only_asks_straight_after_a_claim(self):
         self.assertEqual(self.ask(return_value=io.BytesIO(b"{}")), 0)

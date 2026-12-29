@@ -1,9 +1,10 @@
 name: Update the list
 
-# Twice a day, away from the busy start of the hour. GitHub emails the owner if a run fails.
+# Tries every three hours, because GitHub starts some timed runs hours late, or not at all. Most tries stop at the first
+# step: Wordfence is asked about twice a day, and never within ten hours of the last time. GitHub emails the owner if a run fails.
 on:
   schedule:
-    - cron: "41 6,18 * * *"
+    - cron: "41 */3 * * *"
   workflow_dispatch:
 
 permissions:

@@ -24,8 +24,8 @@ FEED = "https://www.wordfence.com/api/intelligence/v3/vulnerabilities/scanner"
 KINDS = {"core", "plugin", "theme"}
 FEWEST = 5000          # The real feed has tens of thousands. A nearly empty list would make every site look safe.
 MOST_UNREADABLE = 0.02  # A few odd entries are normal. Many mean that the format has changed.
-# Wordfence allows one request every 30 minutes, and may suspend a key that asks more often. The job runs twice a day.
-SHORTEST_GAP = 3 * 3600
+# Wordfence allows one request every 30 minutes, and may suspend a key that asks more often. The job asks about twice a day.
+SHORTEST_GAP = 10 * 3600  # The timer tries far more often than this, because GitHub starts some runs hours late or never.
 PAUSE_WHEN_LIMITED = 12 * 3600  # After being told to slow down, leave Wordfence alone for at least this long.
 PAUSE_WHEN_UNKNOWN = 24 * 3600  # If the last answer was never recorded, it may have been "slow down".
 CLAIM_LASTS = 15 * 60  # As long as a run may take.
